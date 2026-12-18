@@ -5,6 +5,35 @@ const TMDB_API_KEY = '7ce3424dc3a8381a63e4a311ce14a2c7';
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w300';
 
+// ==================== 代理配置（关键修复） ====================
+// api.themoviedb.org / image.tmdb.org 在国内直连不通，会导致
+// “❌ 获取数据失败，请稍后重试  错误: Failed to fetch”。
+// 这里把 TMDB 的接口和图片都改为经过本站自己的 /proxy/ 转发。
+const _PROXY_BASE = (typeof PROXY_URL !== 'undefined' && PROXY_URL) ? PROXY_URL : '/proxy/';
+
+function _proxyAuthHash() {
+    try {
+        return (window.__ENV__ && window.__ENV__.PASSWORD)
+            || localStorage.getItem('proxyAuthHash')
+            || localStorage.getItem('passwordHash')
+            || localStorage.getItem('userPassword')
+            || '';
+    } catch (e) {
+        return '';
+    }
+}
+
+function viaProxy(targetUrl) {
+    const hash = _proxyAuthHash();
+    return `${_PROXY_BASE}${encodeURIComponent(targetUrl)}` + (hash ? `?auth=${encodeURIComponent(hash)}` : '');
+}
+
+function tmdbImage(posterPath) {
+    if (!posterPath) return 'image/logo.png';
+    if (/^https?:\/\//.test(posterPath)) return viaProxy(posterPath);
+    return viaProxy(`${TMDB_IMAGE_BASE}${posterPath}`);
+}
+
 // TMDB 分类映射
 const TMDB_MOVIE_CATEGORIES = {
     '热门': 'popular',
@@ -315,9 +344,22 @@ async function fetchTMDBData(type, category, page = 1) {
         url = `${TMDB_BASE_URL}/${type}/popular?api_key=${TMDB_API_KEY}&language=zh-CN&page=${page}`;
     }
     
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error(`TMDB API error: ${response.status}`);
+    // 先走本站代理（国内可用）；若代理不可用再尝试直连
+    let response = null;
+    try {
+        response = await fetch(viaProxy(url));
+    } catch (e) {
+        response = null;
+    }
+    if (!response || !response.ok) {
+        try {
+            response = await fetch(url);
+        } catch (e) {
+            response = null;
+        }
+    }
+    if (!response || !response.ok) {
+        throw new Error(`TMDB API error: ${response ? response.status : 'network'}`);
     }
     
     const data = await response.json();
@@ -325,7 +367,7 @@ async function fetchTMDBData(type, category, page = 1) {
     return {
         subjects: data.results.map(item => ({
             title: isMovie ? (item.title || item.name) : (item.name || item.title),
-            cover: item.poster_path ? `${TMDB_IMAGE_BASE}${item.poster_path}` : 'image/logo.png',
+            cover: tmdbImage(item.poster_path),
             rate: item.vote_average ? item.vote_average.toFixed(1) : '暂无',
             url: `https://www.themoviedb.org/${type}/${item.id}`
         }))
