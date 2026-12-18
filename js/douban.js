@@ -28,8 +28,15 @@ function viaProxy(targetUrl) {
     return `${_PROXY_BASE}${encodeURIComponent(targetUrl)}` + (hash ? `?auth=${encodeURIComponent(hash)}` : '');
 }
 
-function tmdbImage(posterPath) {
+function tmdbImage(posterPath, width) {
     if (!posterPath) return 'image/logo.png';
+    const src = /^https?:\/\//.test(posterPath) ? posterPath : `${TMDB_IMAGE_BASE}${posterPath}`;
+    return `/.netlify/images?url=${encodeURIComponent(src)}&w=${width || 300}`;
+}
+
+// 图片 CDN 失败时的兜底：走本站 /proxy/ 转发原图
+function tmdbImageFallback(posterPath) {
+    if (!posterPath) return '';
     if (/^https?:\/\//.test(posterPath)) return viaProxy(posterPath);
     return viaProxy(`${TMDB_IMAGE_BASE}${posterPath}`);
 }
@@ -368,6 +375,7 @@ async function fetchTMDBData(type, category, page = 1) {
         subjects: data.results.map(item => ({
             title: isMovie ? (item.title || item.name) : (item.name || item.title),
             cover: tmdbImage(item.poster_path),
+            coverFallback: tmdbImageFallback(item.poster_path),
             rate: item.vote_average ? item.vote_average.toFixed(1) : '暂无',
             url: `https://www.themoviedb.org/${type}/${item.id}`
         }))
@@ -440,14 +448,15 @@ function renderDoubanCards(data, container) {
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;');
             
-            // TMDB 图片直接用官方 CDN，不需要代理
+            // 封面优先走 Netlify 图片 CDN，失败再经本站 /proxy/ 转发，最后回退站标
             const coverUrl = item.cover;
+            const coverFallback = (item.coverFallback || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
             
             card.innerHTML = `
                 <div class="relative w-full aspect-[2/3] overflow-hidden cursor-pointer" onclick="fillAndSearchWithDouban('${safeTitle}')">
-                    <img src="${coverUrl}" alt="${safeTitle}" 
+                    <img src="${coverUrl}" data-fb="${coverFallback}" alt="${safeTitle}" 
                         class="w-full h-full object-cover transition-transform duration-500 hover:scale-110"
-                        onerror="this.onerror=null; this.src='image/logo.png'; this.classList.add('object-contain');"
+                        onerror="var f=this.getAttribute('data-fb'); if(f){this.setAttribute('data-fb',''); this.src=f;} else {this.onerror=null; this.src='image/logo.png'; this.classList.add('object-contain');}"
                         loading="lazy" referrerpolicy="no-referrer">
                     <div class="absolute inset-0 bg-gradient-to-t from-black to-transparent opacity-60"></div>
                     <div class="absolute bottom-2 left-2 bg-black/70 text-white text-xs px-2 py-1 rounded-sm">

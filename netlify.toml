@@ -23,6 +23,10 @@
   to = "/index.html"
   status = 200
 
+# 允许 Netlify 图片 CDN 拉取 TMDB 的海报图（国内直连 image.tmdb.org 不通）
+[images]
+  remote_images = ["https://image.tmdb.org/*"]
+
 # （可选）为其他静态文件设置缓存头等
 # [[headers]]
 #   for = "/*"
